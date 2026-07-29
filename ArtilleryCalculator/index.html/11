@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>스쿼드 포병/박격포 계산기</title>
+    <!-- Tailwind CSS (예쁜 UI 디자인을 위해 사용) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #1a202c; /* 다크 모드 배경 */
+            color: #e2e8f0;
+            user-select: none; /* 텍스트 선택 방지 */
+        }
+        
+        /* 맵 컨테이너 설정 */
+        #map-container {
+            position: relative;
+            display: inline-block;
+            overflow: hidden;
+            border: 2px solid #4a5568;
+            border-radius: 0.5rem;
+            cursor: crosshair; /* 십자선 마우스 커서 */
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+
+        #map-image {
+            display: block;
+            max-width: 100%;
+            height: auto;
+            max-height: 80vh; /* 화면 높이에 맞춤 */
+            object-fit: contain;
+        }
+
+        /* STREAMING_CHUNK:마커 및 선 스타일 정의 -->
+        /* 마커 (포대, 타겟) 공통 스타일 */
+        .marker {
+            position: absolute;
+            transform: translate(-50%, -50%); /* 클릭한 곳이 중앙이 되도록 설정 */
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            display: none; /* 초기에는 숨김 */
+            pointer-events: none; /* 마커 위에 클릭해도 맵이 클릭되도록 함 */
+            z-index: 10;
+            box-shadow: 0 0 0 2px rgba(0,0,0,0.5);
+        }
+
+        /* 포대(내 위치) 마커 - 파란색 */
+        #marker-player {
+            background-color: #4299e1;
+            border: 2px solid #ebf8ff;
+        }
+        #marker-player::after {
+            content: '포대';
+            position: absolute;
+            top: 25px;
+            left: -10px;
+            background: rgba(0,0,0,0.7);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 12px;
+            color: white;
+        }
+
+        /* 타겟(적 위치) 마커 - 빨간색 */
+        #marker-target {
+            background-color: #f56565;
+            border: 2px solid #fff5f5;
+        }
+        #marker-target::after {
+            content: '타겟';
+            position: absolute;
+            top: 25px;
+            left: -10px;
+            background: rgba(0,0,0,0.7);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 12px;
+            color: white;
+        }
+
+        /* 맵과 타겟을 잇는 점선 */
+        #line-svg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; /* 클릭 방해 금지 */
+            z-index: 5;
+        }
+        
+        #target-line {
+            stroke: #cbd5e0;
+            stroke-width: 2;
+            stroke-dasharray: 5, 5;
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col font-sans">
+
+    <header class="bg-gray-800 p-4 shadow-md flex flex-wrap justify-between items-center gap-4">
+        <h1 class="text-2xl font-bold text-white tracking-wider">MORTAR CALCULATOR</h1>
+        
+        <div class="flex gap-4">
+            <div>
+                <label for="mapSelect" class="block text-sm text-gray-400 mb-1">맵 선택 (실제 크기 기준)</label>
+                <select id="mapSelect" class="bg-gray-700 text-white rounded p-2 border border-gray-600 focus:outline-none focus:border-blue-500">
+                    <!-- JS에서 옵션 자동 생성 -->
+                </select>
+            </div>
+            <div>
+                <label for="equipSelect" class="block text-sm text-gray-400 mb-1">장비 선택</label>
+                <select id="equipSelect" class="bg-gray-700 text-white rounded p-2 border border-gray-600 focus:outline-none focus:border-blue-500">
+                    <!-- JS에서 옵션 자동 생성 -->
+                </select>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 flex flex-col lg:flex-row overflow-hidden">
+        
+        <!-- 중앙/좌측 영역: 지도 이미지와 클릭 마커 -->
+        <section class="flex-1 flex justify-center items-center bg-gray-900 p-4 overflow-auto">
+            <div id="map-container">
+                <!-- 맵 이미지 (사용자가 나중에 실제 게임 맵 이미지 링크로 변경 가능) -->
+                <img id="map-image" src="" alt="게임 맵">
+                
+                <!-- 두 점을 잇는 선 -->
+                <svg id="line-svg">
+                    <line id="target-line" x1="0" y1="0" x2="0" y2="0" stroke="transparent" />
+                </svg>
+
+                <!-- 좌/우 클릭 시 나타나는 마커 -->
+                <div id="marker-player" class="marker"></div>
+                <div id="marker-target" class="marker"></div>
+            </div>
+        </section>
+
+        <!-- 우측 영역: 계산 결과창 -->
+        <aside class="w-full lg:w-96 bg-gray-800 border-l border-gray-700 flex flex-col">
+            <div class="p-6 flex-1">
+                <h2 class="text-xl font-semibold mb-4 border-b border-gray-600 pb-2">사격 제원 계산</h2>
+                
+                <!-- 조작 설명 -->
+                <div class="bg-gray-700 rounded p-3 mb-6 text-sm text-gray-300">
+                    <p>🖱️ <span class="font-bold text-blue-400">마우스 좌클릭:</span> 내 포대 위치</p>
+                    <p>🖱️ <span class="font-bold text-red-400">마우스 우클릭:</span> 적 타겟 위치</p>
+                </div>
+
+                <!-- 상태 표시 -->
+                <div class="grid grid-cols-2 gap-4 mb-6">
+                    <div class="bg-gray-900 p-3 rounded border border-gray-700">
+                        <span class="block text-xs text-gray-400 mb-1">포대 (내 위치)</span>
+                        <span id="pos-player" class="text-lg font-mono text-blue-400">대기중</span>
+                    </div>
+                    <div class="bg-gray-900 p-3 rounded border border-gray-700">
+                        <span class="block text-xs text-gray-400 mb-1">타겟 (적 위치)</span>
+                        <span id="pos-target" class="text-lg font-mono text-red-400">대기중</span>
+                    </div>
+                </div>
+
+                <!-- 최종 계산 결과 -->
+                <div class="space-y-4">
+                    <div class="flex justify-between items-center bg-gray-900 p-4 rounded border border-gray-700">
+                        <span class="text-gray-400 text-lg">방위각 (Azimuth)</span>
+                        <span id="res-bearing" class="text-3xl font-bold text-white font-mono">---°</span>
+                    </div>
+                    
+                    <div class="flex justify-between items-center bg-gray-900 p-4 rounded border border-gray-700">
+                        <span class="text-gray-400 text-lg">거리 (Distance)</span>
+                        <span id="res-distance" class="text-3xl font-bold text-white font-mono">--- m</span>
+                    </div>
+
+                    <div class="flex justify-between items-center bg-gray-900 p-4 rounded border border-gray-700 border-l-4 border-l-yellow-500">
+                        <span class="text-gray-400 text-lg">장약 (Charge)</span>
+                        <span id="res-charge" class="text-3xl font-bold text-yellow-400 font-mono">-</span>
+                    </div>
+
+                    <div class="flex justify-between items-center bg-gray-900 p-4 rounded border border-gray-700 border-l-4 border-l-green-500">
+                        <span class="text-gray-400 text-lg">발사각 (Mil)</span>
+                        <span id="res-elevation" class="text-4xl font-bold text-green-400 font-mono">----</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 초기화 버튼 -->
+            <div class="p-4 border-t border-gray-700">
+                <button id="btn-reset" class="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-4 rounded transition">
+                    위치 초기화
+                </button>
+            </div>
+        </aside>
+    </main>
+
+    <script>
+        // ==========================================
+        // 1. 데이터베이스 (맵 및 장비 정보 설정)
+        // ==========================================
+        
+        // 맵 데이터: sizeMeters는 맵의 실제 가로/세로 길이를 미터(m) 단위로 나타냅니다.
+        const maps = {
+            gorodok: { 
+                name: "고로독 (Gorodok)", 
+                src: "https://placehold.co/800x800/2d3436/dfe6e9?text=Gorodok+Map+(4000x4000m)", 
+                sizeMeters: 4000 
+            },
+            fallujah: { 
+                name: "팔루자 (Fallujah)", 
+                src: "https://placehold.co/800x800/4a4031/e2e8f0?text=Fallujah+Map+(3000x3000m)", 
+                sizeMeters: 3000 
+            }
+        };
+
+        // 장비 데이터: 장비별로 최소/최대 사거리와 발사각(Mil) 계산식이 다릅니다.
+        const equipment = {
+            mortar81: {
+                name: "81mm 박격포 (기본)",
+                hasCharges: false, // 장약 시스템 없음
+                minDist: 50,
+                maxDist: 1250,
+                // 발사각(Mil) 계산 공식 (예시용 가상 공식입니다)
+                calcMil: function(dist, charge) {
+                    return Math.round(1580 - ((dist - 50) / (1250 - 50)) * (1580 - 800));
+                }
+            },
+            artillery155: {
+                name: "155mm 곡사포 (장약 사용)",
+                hasCharges: true, // 1~3호 장약 시스템 사용
+                minDist: 100,
+                maxDist: 2000,
+                // 거리에 따른 필요 장약수 반환
+                getCharge: function(dist) {
+                    if (dist <= 600) return 1;
+                    if (dist <= 1200) return 2;
+                    if (dist <= 2000) return 3;
+                    return null; // 사거리 밖
+                },
+                // 장약별 발사각(Mil) 계산식
+                calcMil: function(dist, charge) {
+                    if (charge === 1) return Math.round(1200 - ((dist - 100) / 500) * 400); 
+                    if (charge === 2) return Math.round(1200 - ((dist - 600) / 600) * 400);
+                    if (charge === 3) return Math.round(1200 - ((dist - 1200) / 800) * 400);
+                    return "ERROR";
+                }
+            }
+        };
+
+        // ==========================================
+        // 2. 상태 관리 변수 (클릭한 위치 저장)
+        // ==========================================
+        let playerPosPercent = null; 
+        let targetPosPercent = null;
+
+        // ==========================================
+        // 3. 화면(UI)과 코드 연결하기
+        // ==========================================
+        const mapSelect = document.getElementById('mapSelect');
+        const equipSelect = document.getElementById('equipSelect');
+        const mapImage = document.getElementById('map-image');
+        const mapContainer = document.getElementById('map-container');
+        const markerPlayer = document.getElementById('marker-player');
+        const markerTarget = document.getElementById('marker-target');
+        const targetLine = document.getElementById('target-line');
+        
+        const uiPosPlayer = document.getElementById('pos-player');
+        const uiPosTarget = document.getElementById('pos-target');
+        const uiDistance = document.getElementById('res-distance');
+        const uiBearing = document.getElementById('res-bearing');
+        const uiCharge = document.getElementById('res-charge');
+        const uiElevation = document.getElementById('res-elevation');
+
+        // 위에서 설정한 맵과 장비를 화면 옵션에 추가
+        for (let key in maps) {
+            let option = document.createElement('option');
+            option.value = key; option.text = maps[key].name;
+            mapSelect.appendChild(option);
+        }
+        for (let key in equipment) {
+            let option = document.createElement('option');
+            option.value = key; option.text = equipment[key].name;
+            equipSelect.appendChild(option);
+        }
+
+        // 맵이나 장비를 바꾸면 새 정보로 업데이트
+        function updateMapImage() {
+            const currentMap = maps[mapSelect.value];
+            mapImage.src = currentMap.src;
+            resetMarkers();
+        }
+        mapSelect.addEventListener('change', updateMapImage);
+        equipSelect.addEventListener('change', calculateSolution);
+        
+        // 처음 시작할 때 맵 띄우기
+        updateMapImage();
+
+        // ==========================================
+        // 4. 클릭 이벤트 처리 (지도 클릭 시 좌표 얻기)
+        // ==========================================
+        
+        // 마우스를 클릭한 위치가 전체 지도의 몇 % 위치인지 알아내는 함수
+        function getClickPercent(e) {
+            const rect = mapImage.getBoundingClientRect();
+            const x = (e.clientX - rect.left) / rect.width;
+            const y = (e.clientY - rect.top) / rect.height;
+            return { x, y };
+        }
+
+        // 마우스 왼쪽 버튼 클릭 (내 위치 / 포대)
+        mapContainer.addEventListener('click', function(e) {
+            if(e.target !== mapImage && e.target !== mapContainer) return;
+            playerPosPercent = getClickPercent(e);
+            updateMarkerUI();
+            calculateSolution(); // 위치가 찍히면 즉시 계산
+        });
+
+        // 마우스 오른쪽 버튼 클릭 (적 위치 / 타겟)
+        mapContainer.addEventListener('contextmenu', function(e) {
+            e.preventDefault(); // 웹 브라우저의 기본 우클릭 메뉴(저장하기 등)가 안 뜨게 막음
+            if(e.target !== mapImage && e.target !== mapContainer) return;
+            targetPosPercent = getClickPercent(e);
+            updateMarkerUI();
+            calculateSolution(); // 위치가 찍히면 즉시 계산
+        });
+
+        // '위치 초기화' 버튼 동작
+        document.getElementById('btn-reset').addEventListener('click', resetMarkers);
+
+        function resetMarkers() {
+            playerPosPercent = null;
+            targetPosPercent = null;
+            updateMarkerUI();
+            calculateSolution();
+        }
+
+        // 마커(동그라미)를 화면에 그리는 함수
+        function updateMarkerUI() {
+            const rect = mapImage.getBoundingClientRect();
+            
+            // 내 위치 마커 그리기
+            if (playerPosPercent) {
+                markerPlayer.style.display = 'block';
+                markerPlayer.style.left = (playerPosPercent.x * 100) + '%';
+                markerPlayer.style.top = (playerPosPercent.y * 100) + '%';
+                uiPosPlayer.innerText = "설정됨";
+            } else {
+                markerPlayer.style.display = 'none';
+                uiPosPlayer.innerText = "대기중";
+            }
+
+            // 적 위치 마커 그리기
+            if (targetPosPercent) {
+                markerTarget.style.display = 'block';
+                markerTarget.style.left = (targetPosPercent.x * 100) + '%';
+                markerTarget.style.top = (targetPosPercent.y * 100) + '%';
+                uiPosTarget.innerText = "설정됨";
+            } else {
+                markerTarget.style.display = 'none';
+                uiPosTarget.innerText = "대기중";
+            }
+
+            // 둘 다 찍혔으면 두 점을 연결하는 선 그리기
+            if (playerPosPercent && targetPosPercent) {
+                targetLine.setAttribute('stroke', '#cbd5e0');
+                targetLine.setAttribute('x1', playerPosPercent.x * rect.width);
+                targetLine.setAttribute('y1', playerPosPercent.y * rect.height);
+                targetLine.setAttribute('x2', targetPosPercent.x * rect.width);
+                targetLine.setAttribute('y2', targetPosPercent.y * rect.height);
+            } else {
+                targetLine.setAttribute('stroke', 'transparent');
+            }
+        }
+
+        // ==========================================
+        // 5. 핵심: 계산 로직 (거리, 방위각, 장약, 고각)
+        // ==========================================
+        function calculateSolution() {
+            // 두 군데 다 찍히지 않았다면 결과창 비우기
+            if (!playerPosPercent || !targetPosPercent) {
+                uiDistance.innerText = "--- m";
+                uiBearing.innerText = "---°";
+                uiCharge.innerText = "-";
+                uiElevation.innerText = "----";
+                return;
+            }
+
+            const currentMap = maps[mapSelect.value];
+            const currentEquip = equipment[equipSelect.value];
+
+            // 1) 지도의 실제 크기(미터)를 바탕으로 X축, Y축 차이 구하기
+            let deltaX_m = (targetPosPercent.x - playerPosPercent.x) * currentMap.sizeMeters;
+            let deltaY_m = (targetPosPercent.y - playerPosPercent.y) * currentMap.sizeMeters;
+
+            // 2) 피타고라스의 정리로 직선 '거리' 구하기
+            let distance = Math.sqrt((deltaX_m ** 2) + (deltaY_m ** 2));
+            uiDistance.innerText = distance.toFixed(0) + " m";
+
+            // 3) 삼각함수로 어느 방향으로 쏴야 하는지 '방위각' 구하기
+            let bearing = Math.atan2(deltaX_m, -deltaY_m) * (180 / Math.PI);
+            if (bearing < 0) bearing += 360; // 각도가 마이너스면 360도로 보정
+            uiBearing.innerText = bearing.toFixed(1) + "°";
+
+            // 4) 장비 사거리 확인 및 장약/고각(Mil) 구하기
+            if (distance < currentEquip.minDist) {
+                uiCharge.innerText = "N/A";
+                uiElevation.innerText = "너무 가까움!";
+                uiElevation.classList.replace('text-green-400', 'text-red-500');
+                return;
+            } else if (distance > currentEquip.maxDist) {
+                uiCharge.innerText = "N/A";
+                uiElevation.innerText = "사거리 벗어남!";
+                uiElevation.classList.replace('text-green-400', 'text-red-500');
+                return;
+            }
+
+            // 사거리 안일 경우 정상적으로 계산
+            uiElevation.classList.replace('text-red-500', 'text-green-400');
+            let finalCharge = "-";
+            let finalMil = "";
+
+            if (currentEquip.hasCharges) {
+                // 장약을 쓰는 무기(곡사포 등)인 경우
+                let chargeNum = currentEquip.getCharge(distance);
+                finalCharge = "장약 " + chargeNum + "호";
+                finalMil = currentEquip.calcMil(distance, chargeNum);
+            } else {
+                // 장약이 없는 무기(기본 박격포 등)인 경우
+                finalCharge = "해당없음";
+                finalMil = currentEquip.calcMil(distance);
+            }
+
+            // 오른쪽 화면에 결과 띄우기
+            uiCharge.innerText = finalCharge;
+            uiElevation.innerText = finalMil;
+        }
+
+        // 인터넷 창 크기를 조절해도 선과 점이 어긋나지 않게 맞춰줌
+        window.addEventListener('resize', updateMarkerUI);
+    </script>
+</body>
+</html>
+
